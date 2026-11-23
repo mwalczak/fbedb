@@ -88,6 +88,12 @@ curl -X POST https://fbedb.walczaki.com/api/events -H "Authorization: Bearer $TO
 Every push runs the tests. Pushes to `main` also build the image, push it to GHCR and apply
 `k8s.yaml` on the k3s server, the same way as `mobile-scores` and `ip`.
 
+The same workflow also runs every Monday at 03:37 UTC: it rebuilds the image from a fresh
+`node:22-alpine` (no cache, plus `apk upgrade`) and deploys it, so security fixes arrive without
+code changes. Images are tagged `<commit>-<run number>`, so each rebuild replaces the pod. GitHub
+pauses scheduled workflows after 60 days without commits; re-enable it under Actions → Test and
+deploy → Enable workflow (you get an email when that happens).
+
 Repository secrets (Settings → Secrets and variables → Actions):
 
 - `VPS_HOST`, `VPS_SSH_KEY`: same as in `mobile-scores`

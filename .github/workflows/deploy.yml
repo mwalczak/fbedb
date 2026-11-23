@@ -4,6 +4,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  # Weekly rebuild (Mondays 03:37 UTC) so the image carries the latest Node and Alpine fixes
+  # even without code changes. GitHub pauses schedules after 60 days without commits:
+  # Actions -> Test and deploy -> Enable workflow.
+  schedule:
+    - cron: "37 3 * * 1"
 
 permissions:
   contents: read
@@ -11,6 +16,8 @@ permissions:
 
 env:
   IMAGE: ghcr.io/${{ github.repository }}
+  # A new tag on every run: a weekly rebuild of the same commit must still replace the pod.
+  TAG: ${{ github.sha }}-${{ github.run_number }}
 
 jobs:
   test:
@@ -61,8 +68,11 @@ jobs:
         with:
           context: .
           push: true
+          # Always the current node:22-alpine, never cached layers.
+          pull: true
+          no-cache: true
           tags: |
-            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:${{ env.TAG }}
             ${{ env.IMAGE }}:latest
 
       - name: Set up SSH
@@ -86,6 +96,6 @@ jobs:
       - name: Deploy to k3s
         if: steps.check.outputs.ready == 'true'
         run: |
-          sed "s|IMAGE_PLACEHOLDER|${IMAGE}:${GITHUB_SHA}|" k8s.yaml \
+          sed "s|IMAGE_PLACEHOLDER|${IMAGE}:${TAG}|" k8s.yaml \
             | ssh debian@${{ secrets.VPS_HOST }} \
                 'KUBECONFIG=$HOME/.kube/config kubectl apply -f - && KUBECONFIG=$HOME/.kube/config kubectl rollout status deployment/fbedb --timeout=180s'

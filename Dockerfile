@@ -1,4 +1,6 @@
 FROM node:22-alpine
+# Alpine's security fixes, even before the official Node image is rebuilt with them.
+RUN apk upgrade --no-cache
 WORKDIR /app
 COPY package.json server.js maintenance.js ./
 COPY src ./src
