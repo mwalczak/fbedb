@@ -108,6 +108,50 @@ One-time setup:
 
 To make the list private too, set `PUBLIC_LIST` to `"false"` in `k8s.yaml`.
 
+## Backups
+
+Every night at 4:30 (Warsaw) the CronJob `fbedb-backup` copies the database to two [restic](https://restic.net)
+repositories and checks them:
+
+- `/mnt/backup/fbedb` on the server's second disk, for mistakes, bad updates and a failure of the system disk,
+- `fbedb` in the bucket `walczaki-backup` in Cloudflare R2, encrypted, for when the whole server is lost.
+
+Each keeps 14 daily, 8 weekly, 12 monthly and 10 yearly copies. The token is not in the copies.
+
+The keys to R2 and the password of the copies there are in the secret `backup-r2`, made by hand as described in
+[garden](https://github.com/mwalczak/garden#backups), here in the namespace `default`. **Without the password the copies
+in R2 can't be read.** Without the secret, only the copy on the server is made.
+
+The workflow **Backups** fails when the last good copy is over a day old, so GitHub sends an e-mail. Started by hand, it
+makes a copy right away. GitHub pauses scheduled workflows after 60 days without commits (it e-mails first): the copies
+go on, but nobody is told when they fail, so re-enable it under Actions.
+
+The disk is mounted at `/mnt/backup` by its line in `/etc/fstab`, and shared with the other projects. When it isn't
+mounted, copies fail instead of filling the system disk. A new server needs such a disk and the directory
+`/mnt/backup/fbedb` (`sudo mkdir`) before its first copy.
+
+To restore, on the server:
+
+```sh
+kubectl create job --from=cronjob/fbedb-backup fbedb-before-restore    # keep the present state too
+kubectl wait --for=condition=complete job/fbedb-before-restore --timeout=1h
+kubectl logs job/fbedb-before-restore                                  # lists the copies: pick an ID
+
+kubectl scale deployment/fbedb --replicas=0
+kubectl wait --for=delete pod -l app=fbedb
+kubectl create job --from=cronjob/fbedb-restore fbedb-restore --dry-run=client -o yaml |
+  sed 's/value: latest/value: 1a2b3c4d/' | kubectl apply -f -    # the ID; `latest` would be the copy just made
+kubectl wait --for=condition=complete job/fbedb-restore --timeout=1h
+kubectl scale deployment/fbedb --replicas=1
+kubectl delete job fbedb-before-restore fbedb-restore
+```
+
+To take the copy from R2, where the IDs differ, also add `-e 's/value: server/value: r2/'` to `sed` (and `-e` before the
+other expression). The job `fbedb-before-restore` lists the copies of both. On a new server skip that job and take
+`latest`, before the first nightly copy.
+
+The database is replaced whole or not at all.
+
 ## Maintenance
 
 The **Maintenance** workflow (Actions tab) runs one-off database fixes inside the running pod:
